@@ -95,7 +95,7 @@ test_image() {
     debian) check "is Debian ${version}" in_image "grep -qx 'VERSION_CODENAME=${version}' /etc/os-release" ;;
     *) check "is ${family} ${version}" in_image "grep -Eq '^VERSION_ID=\"?${version//./\\.}([.\"]|\$)' /etc/os-release" ;;
   esac
-  check "makes a trusted HTTPS request" in_image "curl -fsS --retry 5 --retry-all-errors -o /dev/null https://github.com"
+  check "makes a trusted HTTPS request" in_image "curl -fsS --retry 5 --retry-connrefused -o /dev/null https://github.com"
   # shellcheck disable=SC2016 # expands inside the container
   check "has no package cache left" in_image 'for d in /var/cache/apk /var/lib/apt/lists /var/cache/dnf; do test ! -d "$d" || test -z "$(ls -A "$d")" || exit 1; done'
   for label in title description version vendor source revision base.name base.digest; do
