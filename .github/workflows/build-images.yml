@@ -100,12 +100,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Registries sometimes drop an upload part-way, so try each push three times.
-          push() {
+          # Registries sometimes drop an upload part-way, or take a moment to show a
+          # new signature, so try each registry operation up to five times.
+          retry() {
             local attempt
-            for attempt in 1 2 3; do
-              docker push "$1" && return 0
-              echo "Push attempt ${attempt} failed"
+            for attempt in 1 2 3 4 5; do
+              "$@" && return 0
+              echo "Attempt ${attempt} failed: $1 $2"
               sleep $((attempt * 10))
             done
             return 1
@@ -119,12 +120,12 @@ jobs:
             fi
             for tag in "${tags[@]}"; do
               docker tag "${IMAGE}" "${repository}:${tag}"
-              push "${repository}:${tag}"
+              retry docker push "${repository}:${tag}"
             done
             digest="$(docker buildx imagetools inspect "${repository}:${VERSION}" --format '{{json .Manifest}}' | jq -r .digest)"
             [[ "${digest}" == sha256:* ]]
-            cosign sign --yes "${repository}@${digest}"
-            cosign verify "${repository}@${digest}" \
+            retry cosign sign --yes "${repository}@${digest}"
+            retry cosign verify "${repository}@${digest}" \
               --certificate-identity "${IDENTITY}" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
             echo "Published, signed and verified ${repository}@${digest}" | tee -a "$GITHUB_STEP_SUMMARY"
