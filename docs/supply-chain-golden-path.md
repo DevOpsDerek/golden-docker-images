@@ -1,79 +1,44 @@
-# Golden image supply-chain golden path
+# Supply-chain guide
 
-This document records the repository's current supply-chain expectations without changing the existing image build and publish behavior.
+How these images are kept trustworthy, and what to do when something goes wrong.
 
-## Ownership and cadence assumptions
+## Who owns what
 
-> **Maintainer confirmation required:** the repository does not currently declare formal owners or an approval group in-code, so the items below are working assumptions for review rather than asserted facts.
+This is a personal project, maintained by [Derek Campbell](https://github.com/DevOpsDerek). He decides which versions are supported and approves exceptions.
 
-- Assume the repository maintainer(s) own version additions/removals, base-image exceptions, and emergency rebuild decisions until a maintainer confirms a permanent owner list.
-- Assume the monthly scheduled workflows are the normal refresh cadence because each Linux image workflow already rebuilds on the first day of every month at 00:00 UTC.
-- Assume out-of-band rebuilds are expected whenever an upstream base image ships a fix for a relevant vulnerability or CI starts failing on a fixable HIGH/CRITICAL issue.
+## Versions
 
-## Supported upstream base images
+[images.json](../images.json) lists every supported Linux version and when its support ends. For Debian, that is the end of Long Term Support. For Ubuntu, it is the end of standard support, not paid support.
 
-The repository currently builds the following upstream base-image references:
+The build warns 90 days before a version expires and fails once it has.
 
-| Family | Golden image versions | Upstream base references |
-|--------|------------------------|--------------------------|
-| Alpine | 3.17, 3.18, 3.19, 3.20 | `alpine:3.17`, `alpine:3.18`, `alpine:3.19`, `alpine:3.20` |
-| Ubuntu LTS | 18.04, 20.04, 22.04, 24.04 | `ubuntu:18.04`, `ubuntu:20.04`, `ubuntu:22.04`, `ubuntu:24.04` |
-| Debian | bookworm | `debian:bookworm-slim` |
-| Rocky Linux | 8, 9 | `rockylinux:8`, `rockylinux:9` |
+## Exceptions
 
-Support in this repository is limited to the versions that still exist as directories and are still intentionally built in CI. When an upstream version reaches end of life, the expected maintenance action is to remove or replace that version in a normal reviewed pull request rather than silently leave it in place.
+To keep an expired version, or publish with a known vulnerability, open an issue that records:
 
-## Lifecycle and exception process
+- which image, and why it is needed
+- what reduces the risk in the meantime
+- when the exception ends
 
-- Monthly scheduled builds provide the baseline refresh path.
-- Pull requests validate build, runtime smoke tests, vulnerability scanning, and SBOM generation before merge.
-- Merges to the default branch remain the publish trigger for mutable version tags and scheduled CalVer aliases.
-- Any request to keep an image after upstream end of life, skip a required check, or ship with a known unfixed vulnerability should be tracked in a GitHub issue or pull request with:
-  - the requested exception and affected image tags
-  - the reason the exception is needed
-  - compensating controls
-  - an expiry/review date
-  - the maintainer approver once ownership is confirmed
+## What is published
 
-## Promotion and deployment identity
+| Evidence | How to check it |
+| --- | --- |
+| Signature | `cosign verify`, as shown in the [README](../README.md#check-one-before-you-trust-it) |
+| Build record: commit, workflow and run | `gh attestation verify` |
+| Contents list (SBOM, in SPDX format) | Attached to the image, and kept with each workflow run |
+| The base image used | The `org.opencontainers.image.base.digest` label |
 
-Promotion between environments should use an immutable digest such as `ghcr.io/<owner>/ubuntu-golden:24.04@sha256:<digest>` or the digest alone after the image is resolved in the target registry.
+Docker Hub copies are signed. The build record and SBOM are attached to the GitHub Container Registry copies only. Windows images are scanned, but not signed.
 
-Mutable tags are still useful, but only as convenience aliases:
+## Promotion
 
-- family/version tags (`3.20`, `22.04`, `bookworm`, `9`)
-- scheduled CalVer tags (`3.20-2026-09`, `bookworm-2026-09`)
+Promote and deploy the digest that passed your checks. Tags such as `trixie` or `3.25-2027-01` help people find an image, but they can be moved.
 
-Consumers should record the digest that passed validation, approval, and deployment promotion. Re-tagging a digest for convenience is acceptable, but the digest is the identity that should appear in deployment manifests, release notes, and rollback procedures.
+## When a base image is vulnerable
 
-## SBOM, provenance, signing, and verification
+1. Run the **Build images** workflow. It pulls the newest base and applies updates.
+2. If the scan passes, deploy the new digest.
+3. If there is no fix yet, record an exception and check again when one ships.
 
-- CI now generates SPDX JSON SBOM artifacts for each workflow run by scanning the built local images with Syft.
-- The repository does **not** currently publish build provenance attestations.
-- The repository does **not** currently sign images or SBOMs.
-
-Those two gaps are intentional for now: the current workflows build and optionally push images, but the repository does not yet declare approved keyless signing, trusted identity verification, or attestation publication requirements. Maintainer follow-up is required before enabling provenance attestations or signatures so that the verification path is explicit and supportable.
-
-Until then, the practical verification baseline is:
-
-1. image build succeeds
-2. runtime smoke tests pass
-3. Trivy finds no fixable HIGH/CRITICAL vulnerabilities
-4. the workflow produces an SBOM artifact for review/archive
-
-## Response to vulnerable base images
-
-When an upstream base image or a golden image scan reports a vulnerability:
-
-1. rebuild the affected image after the upstream fix is available
-2. rerun the repository tests and Trivy scan
-3. promote the rebuilt image by digest, not by mutable tag alone
-4. if no fix is available, document the exception in GitHub and keep the image under explicit review until the exception expires or a fix ships
-
-Because the CI scan uses `--ignore-unfixed`, fixable HIGH/CRITICAL vulnerabilities are blocking, while unfixed issues still require explicit triage instead of silent acceptance.
-
-## External follow-up prerequisites
-
-- Confirm the long-term owner/approver list for this repository.
-- Decide whether GitHub Artifact Attestations, registry-native provenance, or another attestation path is the supported provenance mechanism.
-- Decide whether Sigstore/cosign keyless signing is the supported signing path and document the exact verification command once enabled.
+The scan ignores vulnerabilities with no fix available, because a rebuild cannot remove them. Review those separately before using an image for something sensitive.

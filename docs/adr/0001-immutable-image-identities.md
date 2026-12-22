@@ -1,6 +1,6 @@
 # ADR 0001: Immutable image identities for promotion
 
-- Status: Accepted
+- Status: Accepted. Signing and build records, deferred here, were added by [ADR 0003](0003-one-signed-pipeline.md).
 - Date: 2026-09-26
 
 ## Context

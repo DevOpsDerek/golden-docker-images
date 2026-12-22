@@ -1,45 +1,37 @@
-# Golden Docker Images — build and test all families from repo root.
-# Per-family: cd <family>-golden-images && make
+# Golden Docker images. Linux images are listed in images.json.
+#
+#   make                                       build and test every Linux image
+#   make image FAMILY=alpine VERSION=3.25      build and test one image
+#   make scan FAMILY=alpine VERSION=3.25       scan one built image (needs Trivy)
+#   make lint                                  the same linters as CI
 
-.PHONY: all build-all test-all scan-all lint clean build-windows test-windows scan-windows
+.PHONY: all image scan lifecycle lint clean build-windows test-windows scan-windows
 .PHONY: windows-build windows-test windows-lint windows-scan
 
 WINDOWS_VERSION ?=
 
-# Default: build and test all families
-all:
-	$(MAKE) -C alpine-golden-images all
-	$(MAKE) -C ubuntu-golden-images all
-	$(MAKE) -C debian-golden-images all
-	$(MAKE) -C rocky-golden-images all
+all: lifecycle
+	@set -e; for image in $$(./scripts/images.sh list); do \
+	  ./scripts/images.sh build "$${image%%:*}" "$${image##*:}"; \
+	  ./scripts/images.sh test "$${image%%:*}" "$${image##*:}"; \
+	done
 
-# Build all images (all families)
-build-all:
-	$(MAKE) -C alpine-golden-images build-all
-	$(MAKE) -C ubuntu-golden-images build-all
-	$(MAKE) -C debian-golden-images build-all
-	$(MAKE) -C rocky-golden-images build-all
+image:
+	./scripts/images.sh build "$(FAMILY)" "$(VERSION)"
+	./scripts/images.sh test "$(FAMILY)" "$(VERSION)"
 
-# Test all (builds first via each family's "make test")
-test-all: all
+scan:
+	./scripts/images.sh scan "$(FAMILY)" "$(VERSION)"
 
-# Vulnerability scan (requires images already built: make build-all first)
-scan-all:
-	$(MAKE) -C alpine-golden-images scan
-	$(MAKE) -C ubuntu-golden-images scan
-	$(MAKE) -C debian-golden-images scan
-	$(MAKE) -C rocky-golden-images scan
+lifecycle:
+	./scripts/images.sh lifecycle
 
-# Lint all families (uses config at repo root)
 lint:
-	$(MAKE) -C alpine-golden-images lint
-	$(MAKE) -C ubuntu-golden-images lint
-	$(MAKE) -C debian-golden-images lint
-	$(MAKE) -C rocky-golden-images lint
-	hadolint -c .hadolint.yaml windows-golden-images/ltsc2022/Dockerfile windows-golden-images/ltsc2025/Dockerfile
-	yamllint -c .yamllint.yml .github/workflows/build-windows.yml
-	shellcheck scripts/validate-windows.sh
+	pre-commit run --all-files
 	bash ./scripts/validate-windows.sh
+
+clean:
+	-docker image rm $$(./scripts/images.sh list | sed 's/:/-golden:/')
 
 # Explicit Windows-only targets; never included in the default Linux targets.
 build-windows:
@@ -52,13 +44,6 @@ test-windows: build-windows
 scan-windows:
 	@test -n "$(WINDOWS_VERSION)" || { echo "Set WINDOWS_VERSION=ltsc2022 or ltsc2025"; exit 1; }
 	trivy image --image-src docker --scanners vuln --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed "windows-golden:$(WINDOWS_VERSION)"
-
-# Remove built images from all families
-clean:
-	$(MAKE) -C alpine-golden-images clean
-	$(MAKE) -C ubuntu-golden-images clean
-	$(MAKE) -C debian-golden-images clean
-	$(MAKE) -C rocky-golden-images clean
 
 # Windows Server Core targets (manual/on-demand; not part of default Linux-family flows)
 # Usage examples:

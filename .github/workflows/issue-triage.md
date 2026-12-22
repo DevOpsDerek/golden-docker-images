@@ -7,6 +7,7 @@ on:
 permissions:
   contents: read
   issues: read
+if: vars.AGENTS_ENABLED == 'true'
 inlined-imports: true
 imports:
   - DevOpsDerek/workflows/.github/workflows/shared/agentic/issue-triage.md@dac4b81c298cb3ea6821ea312efa5375f42d5ccb

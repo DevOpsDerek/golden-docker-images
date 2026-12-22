@@ -1,0 +1,172 @@
+name: Build images
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Rebuild monthly to pick up security updates.
+    - cron: "23 4 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    name: Check versions are supported
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Fail if any version is out of support
+        run: ./scripts/images.sh lifecycle
+
+      - name: Read the image list
+        id: matrix
+        run: echo "matrix=$(./scripts/images.sh matrix)" >> "$GITHUB_OUTPUT"
+
+  image:
+    name: ${{ matrix.family }} ${{ matrix.version }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ${{ matrix.family }}-golden:${{ matrix.version }}
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: ./scripts/images.sh build "${{ matrix.family }}" "${{ matrix.version }}"
+
+      - name: Test
+        run: ./scripts/images.sh test "${{ matrix.family }}" "${{ matrix.version }}"
+
+      - name: Fail on fixable CRITICAL or HIGH vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: List the contents (SBOM)
+        run: |
+          docker run --rm -e SYFT_CHECK_FOR_APP_UPDATE=false -v /var/run/docker.sock:/var/run/docker.sock \
+            anchore/syft:v1.52.0@sha256:500e2d872ac019436926e8322b4fc1f39441d94d21f6f4046c6ff29b30e8cb02 \
+            "${IMAGE}" -o spdx-json > sbom.spdx.json
+
+      - name: Keep the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.family }}-${{ matrix.version }}
+          path: sbom.spdx.json
+          if-no-files-found: error
+
+      - name: Install cosign
+        if: env.PUBLISH == 'true'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Publish and sign
+        id: publish
+        if: env.PUBLISH == 'true'
+        env:
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IDENTITY: https://github.com/${{ github.workflow_ref }}
+          FAMILY: ${{ matrix.family }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+
+          # Registries sometimes drop an upload part-way, so try each push three times.
+          push() {
+            local attempt
+            for attempt in 1 2 3; do
+              docker push "$1" && return 0
+              echo "Push attempt ${attempt} failed"
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+
+          publish() {
+            local repository="$1" digest
+            local tags=("${VERSION}")
+            if [[ "${GITHUB_EVENT_NAME}" == schedule ]]; then
+              tags+=("${VERSION}-$(date -u +%Y-%m)")
+            fi
+            for tag in "${tags[@]}"; do
+              docker tag "${IMAGE}" "${repository}:${tag}"
+              push "${repository}:${tag}"
+            done
+            digest="$(docker buildx imagetools inspect "${repository}:${VERSION}" --format '{{json .Manifest}}' | jq -r .digest)"
+            [[ "${digest}" == sha256:* ]]
+            cosign sign --yes "${repository}@${digest}"
+            cosign verify "${repository}@${digest}" \
+              --certificate-identity "${IDENTITY}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+            echo "Published, signed and verified ${repository}@${digest}" | tee -a "$GITHUB_STEP_SUMMARY"
+            published_digest="${digest}"
+          }
+
+          echo "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          ghcr="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${FAMILY}-golden"
+          publish "${ghcr}"
+          echo "repository=${ghcr}" >> "$GITHUB_OUTPUT"
+          echo "digest=${published_digest}" >> "$GITHUB_OUTPUT"
+
+          if [[ -n "${DOCKERHUB_NAMESPACE}" ]]; then
+            echo "${DOCKERHUB_TOKEN}" | docker login docker.io -u "${DOCKERHUB_USERNAME}" --password-stdin
+            publish "docker.io/${DOCKERHUB_NAMESPACE}/${FAMILY}-golden"
+          fi
+
+      - name: Record how it was built
+        if: env.PUBLISH == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.publish.outputs.repository }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attach the SBOM
+        if: env.PUBLISH == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.publish.outputs.repository }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true
+
+  # One result to require in branch protection, however many images there are.
+  all-images:
+    name: All images passed
+    if: always()
+    needs: [plan, image]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check results
+        run: |
+          echo "Versions: ${{ needs.plan.result }}. Images: ${{ needs.image.result }}."
+          [[ "${{ needs.plan.result }}" == success && "${{ needs.image.result }}" == success ]]
