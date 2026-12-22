@@ -1,5 +1,10 @@
 # Golden Docker Images
 
+[![Alpine](https://github.com/DevOpsDerek/golden-docker-images/actions/workflows/build-alpine.yml/badge.svg)](https://github.com/DevOpsDerek/golden-docker-images/actions/workflows/build-alpine.yml)
+[![Ubuntu](https://github.com/DevOpsDerek/golden-docker-images/actions/workflows/build-ubuntu.yml/badge.svg)](https://github.com/DevOpsDerek/golden-docker-images/actions/workflows/build-ubuntu.yml)
+[![Debian](https://github.com/DevOpsDerek/golden-docker-images/actions/workflows/build-debian.yml/badge.svg)](https://github.com/DevOpsDerek/golden-docker-images/actions/workflows/build-debian.yml)
+[![Rocky](https://github.com/DevOpsDerek/golden-docker-images/actions/workflows/build-rocky.yml/badge.svg)](https://github.com/DevOpsDerek/golden-docker-images/actions/workflows/build-rocky.yml)
+
 Minimal Docker base images for **Alpine**, **Ubuntu LTS**, **Debian**, **Rocky Linux**, and **Windows Server Core**. Linux families build and scan in CI; Windows builds and scans are on demand to avoid recurring Windows runner costs.
 
 ## Image families
