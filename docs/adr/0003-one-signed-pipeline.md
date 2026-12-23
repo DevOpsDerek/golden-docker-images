@@ -24,3 +24,7 @@
 - Old tags for retired versions remain in the registries, but they are no longer rebuilt or patched.
 - Two builds of the same commit can differ, because the base may have moved. The base digest label shows how.
 - An expired version blocks every publish until it is removed. That is intentional.
+
+## Update, 2026-12-23
+
+The build, test, scan and signing steps moved into a [shared release workflow](https://github.com/DevOpsDerek/workflows/blob/main/docs/catalog.md#release-a-container-image), because a second repository needed them. The decisions above still hold. Signatures now name that workflow, so anyone checking one must use the new command in the README.
