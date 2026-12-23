@@ -36,22 +36,27 @@ Deploy by digest (`@sha256:...`), because a tag can point to a different image t
 ```bash
 image=ghcr.io/devopsderek/alpine-golden:3.25
 
-# Was it signed by this repository's pipeline, from main?
+# Did it pass the shared release workflow, for this repository, from main?
 cosign verify "$image" \
-  --certificate-identity https://github.com/DevOpsDerek/golden-docker-images/.github/workflows/build-images.yml@refs/heads/main \
+  --certificate-identity-regexp '^https://github\.com/DevOpsDerek/workflows/\.github/workflows/container-release\.yml@' \
+  --certificate-github-workflow-repository DevOpsDerek/golden-docker-images \
+  --certificate-github-workflow-ref refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Which commit and workflow run built it?
-gh attestation verify "oci://$image" --repo DevOpsDerek/golden-docker-images
+gh attestation verify "oci://$image" --repo DevOpsDerek/golden-docker-images \
+  --signer-workflow DevOpsDerek/workflows/.github/workflows/container-release.yml
 ```
 
 ## What happens on every build
 
 1. **Support check:** fail if any version is past its end date, and warn 90 days before.
 2. **Build:** from the newest patched base, recording exactly which base was used in a label.
-3. **Test:** start with no root, no Linux capabilities and a read-only file system, then make a trusted HTTPS request.
+3. **Test:** refuse an image that runs as root, then start it with no root, no Linux capabilities and a read-only file system, then make a trusted HTTPS request.
 4. **Scan:** fail on any critical or high vulnerability that has a fix.
 5. **Publish** (from `main` only): push, sign, check the signature, and attach the build record and contents list (SBOM).
+
+Steps 2 to 5 run in a [shared workflow](https://github.com/DevOpsDerek/workflows/blob/main/docs/catalog.md#release-a-container-image), so my other repositories release images the same way.
 
 Images are rebuilt on the first of each month to pick up security updates. Those builds also get a dated tag, such as `3.25-2027-01`.
 

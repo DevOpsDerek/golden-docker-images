@@ -25,9 +25,11 @@ To keep an expired version, or publish with a known vulnerability, open an issue
 | Evidence | How to check it |
 | --- | --- |
 | Signature | `cosign verify`, as shown in the [README](../README.md#check-one-before-you-trust-it) |
-| Build record: commit, workflow and run | `gh attestation verify` |
+| Build record: commit, workflow and run | `gh attestation verify`, also in the README |
 | Contents list (SBOM, in SPDX format) | Attached to the image, and kept with each workflow run |
 | The base image used | The `org.opencontainers.image.base.digest` label |
+
+Signatures name the shared release workflow, so a valid one also means the image was tested and scanned. Images published before 23 December 2026 name this repository's own workflow instead.
 
 Docker Hub copies are signed. The build record and SBOM are attached to the GitHub Container Registry copies only. Windows images are scanned, but not signed.
 
